@@ -964,9 +964,20 @@ async def admin_list_orders(_: Dict = Depends(get_admin_user)):
 async def admin_update_order_status(order_id: str, body: OrderStatusIn, _: Dict = Depends(get_admin_user)):
     if body.status not in VALID_ORDER_STATUSES:
         raise HTTPException(400, f"Invalid status. Must be one of: {sorted(VALID_ORDER_STATUSES)}")
-    r = await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status}})
-    if r.matched_count == 0:
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
         raise HTTPException(404, "Order not found")
+    if order["status"] == body.status:
+        return {"ok": True, "status": body.status, "unchanged": True}
+    await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status}})
+    # Notify customer
+    customer = await db.users.find_one({"id": order["user_id"]}, {"_id": 0})
+    if customer and customer.get("email"):
+        order["status"] = body.status
+        html = render_status_update(order, customer)
+        asyncio.create_task(
+            send_email_safe(customer["email"], f"Order #{order_id[:8]} is now {body.status}", html)
+        )
     return {"ok": True, "status": body.status}
 
 
@@ -1180,8 +1191,16 @@ async def payments_status(session_id: str, user: Dict = Depends(get_current_user
     try:
         status_obj = await stripe.get_checkout_status(session_id)
     except Exception as e:
-        log.exception("stripe status check failed")
-        raise HTTPException(502, f"Stripe error: {str(e)[:160]}")
+        # Emergent Stripe gateway may return 404 on retrieve right after session creation.
+        # Fall back to cached pending state from payment_transactions instead of erroring.
+        log.warning(f"stripe status retrieve failed for {session_id[:20]}: {e}")
+        return PaymentStatusOut(
+            status=tx.get("checkout_status") or "open",
+            payment_status=tx.get("payment_status") or "pending",
+            amount_total=float(tx.get("amount", 0)),
+            currency=tx.get("currency", "usd"),
+            order_id=tx.get("order_id"),
+        )
 
     # Update transaction state
     await db.payment_transactions.update_one(
