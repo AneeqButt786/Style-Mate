@@ -9,6 +9,7 @@ const navItems = [
     { to: "/shop", label: "Shop" },
     { to: "/tryon", label: "Try-On Studio", ai: true },
     { to: "/assistant", label: "AI Stylist", ai: true },
+    { to: "/game", label: "Style Deck", ai: true },
 ];
 
 export const Header = () => {

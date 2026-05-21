@@ -2,37 +2,40 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
-import { Trash2, ArrowUpRight } from "lucide-react";
+import { Trash2, ArrowUpRight, Lock } from "lucide-react";
 import { api } from "../lib/api";
 import { toast } from "sonner";
 
 export default function CartPage() {
-    const { cart, removeFromCart, refresh } = useCart();
+    const { cart, removeFromCart } = useCart();
     const { user } = useAuth();
     const navigate = useNavigate();
-    const [checking, setChecking] = useState(false);
+    const [paying, setPaying] = useState(false);
     const [showCheckout, setShowCheckout] = useState(false);
     const [name, setName] = useState(user?.name || "");
     const [address, setAddress] = useState("");
 
     const subtotal = cart.reduce((a, c) => a + (c.product?.price || 0) * c.qty, 0);
 
-    const placeOrder = async () => {
+    const startPayment = async () => {
         if (!name || !address) {
             toast.error("Please add your shipping details");
             return;
         }
-        setChecking(true);
+        setPaying(true);
         try {
             const items = cart.map((c) => ({ product_id: c.product_id, size: c.size, qty: c.qty }));
-            const { data } = await api.post("/orders", { items, address, full_name: name });
-            toast.success("Order placed");
-            await refresh();
-            navigate("/profile?order=" + data.id);
+            const origin = window.location.origin;
+            const { data } = await api.post("/payments/checkout", {
+                items,
+                full_name: name,
+                address,
+                origin_url: origin,
+            });
+            window.location.href = data.url;
         } catch (e) {
-            toast.error("Could not place order");
-        } finally {
-            setChecking(false);
+            toast.error(e?.response?.data?.detail || "Could not start checkout");
+            setPaying(false);
         }
     };
 
@@ -115,12 +118,16 @@ export default function CartPage() {
                                 </div>
                                 <button
                                     className="btn-primary w-full justify-center"
-                                    onClick={placeOrder}
-                                    disabled={checking}
-                                    data-testid="place-order-btn"
+                                    onClick={startPayment}
+                                    disabled={paying}
+                                    data-testid="pay-stripe-btn"
                                 >
-                                    {checking ? "Placing…" : "Place Order"}
+                                    <Lock className="w-4 h-4" strokeWidth={1.8} />
+                                    {paying ? "Redirecting…" : "Pay with Card"}
                                 </button>
+                                <div className="text-[10px] uppercase tracking-[0.16em] text-[#888] text-center mt-2">
+                                    Secured by Stripe · Visa · Mastercard · Amex
+                                </div>
                             </div>
                         )}
                     </aside>

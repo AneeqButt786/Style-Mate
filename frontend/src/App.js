@@ -15,9 +15,11 @@ import HomePage from "@/pages/HomePage";
 import ShopPage from "@/pages/ShopPage";
 import ProductDetailsPage from "@/pages/ProductDetailsPage";
 import CartPage from "@/pages/CartPage";
+import CheckoutSuccessPage from "@/pages/CheckoutSuccessPage";
 import WishlistPage from "@/pages/WishlistPage";
 import TryOnPage from "@/pages/TryOnPage";
 import AssistantPage from "@/pages/AssistantPage";
+import GamePage from "@/pages/GamePage";
 import ProfilePage from "@/pages/ProfilePage";
 import LoginPage from "@/pages/LoginPage";
 import RegisterPage from "@/pages/RegisterPage";
@@ -42,9 +44,11 @@ function App() {
                                     <Route path="/login" element={<LoginPage />} />
                                     <Route path="/register" element={<RegisterPage />} />
                                     <Route path="/cart" element={<ProtectedRoute><CartPage /></ProtectedRoute>} />
+                                    <Route path="/checkout/success" element={<ProtectedRoute><CheckoutSuccessPage /></ProtectedRoute>} />
                                     <Route path="/wishlist" element={<ProtectedRoute><WishlistPage /></ProtectedRoute>} />
                                     <Route path="/tryon" element={<ProtectedRoute><TryOnPage /></ProtectedRoute>} />
                                     <Route path="/assistant" element={<ProtectedRoute><AssistantPage /></ProtectedRoute>} />
+                                    <Route path="/game" element={<ProtectedRoute><GamePage /></ProtectedRoute>} />
                                     <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
                                     <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
                                     <Route path="/admin/products" element={<AdminRoute><AdminProducts /></AdminRoute>} />

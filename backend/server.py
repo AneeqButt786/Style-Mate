@@ -1,5 +1,5 @@
 """StyleMate FastAPI backend - AI-enhanced clothing store."""
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -19,7 +19,13 @@ import jwt as pyjwt
 import httpx
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+from emergentintegrations.payments.stripe.checkout import (
+    StripeCheckout,
+    CheckoutSessionRequest,
+)
+import resend
 from seed_data import serialize_products
+from email_templates import render_order_confirmation, render_status_update
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -31,6 +37,13 @@ EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 JWT_ALGO = "HS256"
 JWT_EXPIRE_DAYS = 14
+STRIPE_API_KEY = os.environ.get("STRIPE_API_KEY", "")
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL = os.environ.get("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+RESEND_FROM_NAME = os.environ.get("RESEND_FROM_NAME", "StyleMate")
+
+if RESEND_API_KEY:
+    resend.api_key = RESEND_API_KEY
 
 client = AsyncIOMotorClient(MONGO_URL)
 db = client[DB_NAME]
@@ -215,6 +228,26 @@ async def fetch_image_b64(url: str) -> Optional[str]:
     except Exception as e:
         log.warning(f"image fetch failed: {e}")
     return None
+
+
+async def send_email_safe(to_email: str, subject: str, html_content: str) -> bool:
+    """Fire-and-forget email send; logs failures but never raises."""
+    if not RESEND_API_KEY:
+        log.warning("Resend not configured — skipping email")
+        return False
+    try:
+        params = {
+            "from": f"{RESEND_FROM_NAME} <{RESEND_FROM_EMAIL}>",
+            "to": [to_email],
+            "subject": subject,
+            "html": html_content,
+        }
+        result = await asyncio.to_thread(resend.Emails.send, params)
+        log.info(f"Email sent id={result.get('id') if isinstance(result, dict) else result}")
+        return True
+    except Exception as e:
+        log.warning(f"Email send failed to {to_email}: {e}")
+        return False
 
 
 # =====================================================================
@@ -485,10 +518,13 @@ async def create_order(body: OrderIn, user: Dict = Depends(get_current_user)):
         raise HTTPException(400, "Empty order")
     enriched_items = []
     total = 0.0
+    # Validate stock & compute total
     for it in body.items:
         prod = await db.products.find_one({"id": it.product_id}, {"_id": 0})
         if not prod:
             raise HTTPException(400, f"Product {it.product_id} not found")
+        if prod.get("stock", 0) < it.qty:
+            raise HTTPException(400, f"Insufficient stock for {prod['name']} (only {prod.get('stock', 0)} left)")
         line = {
             "product_id": prod["id"],
             "name": prod["name"],
@@ -499,6 +535,11 @@ async def create_order(body: OrderIn, user: Dict = Depends(get_current_user)):
         }
         total += prod["price"] * it.qty
         enriched_items.append(line)
+    # Deduct stock
+    for it in body.items:
+        await db.products.update_one(
+            {"id": it.product_id}, {"$inc": {"stock": -it.qty}}
+        )
     order = {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
@@ -512,6 +553,9 @@ async def create_order(body: OrderIn, user: Dict = Depends(get_current_user)):
     await db.orders.insert_one(dict(order))
     # Clear cart
     await db.cart.delete_many({"user_id": user["id"]})
+    # Send confirmation email (non-blocking, errors swallowed)
+    html = render_order_confirmation(order, user)
+    asyncio.create_task(send_email_safe(user["email"], f"Order confirmed · #{order['id'][:8]}", html))
     return OrderOut(
         id=order["id"], items=order["items"], total=order["total"], status=order["status"],
         address=order["address"], full_name=order["full_name"], created_at=order["created_at"],
@@ -964,10 +1008,12 @@ async def admin_analytics(_: Dict = Depends(get_admin_user)):
         reverse=True,
     )[:5]
 
-    # Status distribution
-    status_counts = defaultdict(int)
+    # Status distribution — always include all 5 valid statuses (even with count=0)
+    status_counts = {s: 0 for s in sorted(VALID_ORDER_STATUSES)}
     for o in orders:
-        status_counts[o.get("status", "confirmed")] += 1
+        s = o.get("status", "confirmed")
+        if s in status_counts:
+            status_counts[s] += 1
 
     return {
         "totals": {
@@ -980,6 +1026,338 @@ async def admin_analytics(_: Dict = Depends(get_admin_user)):
         "top_products": top_products,
         "status_counts": [{"status": k, "count": v} for k, v in status_counts.items()],
     }
+
+
+# =====================================================================
+# Stripe Checkout — secure payment flow
+# =====================================================================
+class PaymentCheckoutIn(BaseModel):
+    items: List[OrderItemIn]
+    full_name: str
+    address: str
+    origin_url: str  # frontend origin for success/cancel URLs
+
+
+class PaymentCheckoutOut(BaseModel):
+    url: str
+    session_id: str
+
+
+class PaymentStatusOut(BaseModel):
+    status: str
+    payment_status: str
+    amount_total: float
+    currency: str
+    order_id: Optional[str] = None
+
+
+async def _finalize_paid_session(session_id: str) -> Optional[str]:
+    """Idempotently create an order from a paid payment_transactions record.
+    Returns order_id (existing or newly created), or None if not yet paid."""
+    tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+    if not tx:
+        return None
+    if tx.get("order_id"):
+        return tx["order_id"]
+    if tx.get("payment_status") != "paid":
+        return None
+
+    user_id = tx["user_id"]
+    user = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not user:
+        return None
+
+    # Build order from stored snapshot
+    enriched_items = tx["items_snapshot"]  # already enriched at session-creation time
+    total = tx["amount"]
+    order = {
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "items": enriched_items,
+        "total": round(total, 2),
+        "status": "confirmed",
+        "address": tx.get("address", ""),
+        "full_name": tx.get("full_name", ""),
+        "created_at": now_iso(),
+        "payment_session_id": session_id,
+    }
+    await db.orders.insert_one(dict(order))
+    # Deduct stock
+    for it in enriched_items:
+        await db.products.update_one(
+            {"id": it["product_id"]}, {"$inc": {"stock": -it["qty"]}}
+        )
+    # Clear cart
+    await db.cart.delete_many({"user_id": user_id})
+    # Mark transaction
+    await db.payment_transactions.update_one(
+        {"session_id": session_id},
+        {"$set": {"order_id": order["id"], "status": "completed", "completed_at": now_iso()}},
+    )
+    # Email
+    html = render_order_confirmation(order, user)
+    asyncio.create_task(send_email_safe(user["email"], f"Order confirmed · #{order['id'][:8]}", html))
+    return order["id"]
+
+
+@api.post("/payments/checkout", response_model=PaymentCheckoutOut)
+async def payments_checkout(body: PaymentCheckoutIn, user: Dict = Depends(get_current_user)):
+    if not STRIPE_API_KEY:
+        raise HTTPException(500, "Stripe not configured")
+    if not body.items:
+        raise HTTPException(400, "Empty cart")
+
+    # Server-side price calculation (never trust frontend)
+    enriched_items = []
+    total = 0.0
+    for it in body.items:
+        prod = await db.products.find_one({"id": it.product_id}, {"_id": 0})
+        if not prod:
+            raise HTTPException(400, f"Product {it.product_id} not found")
+        if prod.get("stock", 0) < it.qty:
+            raise HTTPException(400, f"Insufficient stock for {prod['name']}")
+        enriched_items.append({
+            "product_id": prod["id"],
+            "name": prod["name"],
+            "image": prod["images"][0] if prod["images"] else "",
+            "price": prod["price"],
+            "size": it.size,
+            "qty": it.qty,
+        })
+        total += prod["price"] * it.qty
+    total = round(total, 2)
+
+    # Build URLs from frontend origin
+    origin = body.origin_url.rstrip("/")
+    success_url = f"{origin}/checkout/success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/cart"
+
+    stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url=f"{origin}/api/webhook/stripe")
+    req = CheckoutSessionRequest(
+        amount=float(total),
+        currency="usd",
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={"user_id": user["id"], "user_email": user["email"]},
+    )
+    try:
+        session = await stripe.create_checkout_session(req)
+    except Exception as e:
+        log.exception("stripe create session failed")
+        raise HTTPException(502, f"Stripe error: {str(e)[:160]}")
+
+    # Persist pending transaction with full order snapshot
+    await db.payment_transactions.insert_one({
+        "session_id": session.session_id,
+        "user_id": user["id"],
+        "user_email": user["email"],
+        "amount": total,
+        "currency": "usd",
+        "status": "pending",
+        "payment_status": "pending",
+        "items_snapshot": enriched_items,
+        "address": body.address,
+        "full_name": body.full_name,
+        "order_id": None,
+        "created_at": now_iso(),
+    })
+
+    return PaymentCheckoutOut(url=session.url, session_id=session.session_id)
+
+
+@api.get("/payments/status/{session_id}", response_model=PaymentStatusOut)
+async def payments_status(session_id: str, user: Dict = Depends(get_current_user)):
+    if not STRIPE_API_KEY:
+        raise HTTPException(500, "Stripe not configured")
+    tx = await db.payment_transactions.find_one({"session_id": session_id}, {"_id": 0})
+    if not tx:
+        raise HTTPException(404, "Payment session not found")
+    if tx["user_id"] != user["id"]:
+        raise HTTPException(403, "Not your payment session")
+
+    # Always check Stripe for latest status (idempotent fulfillment)
+    stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url="")
+    try:
+        status_obj = await stripe.get_checkout_status(session_id)
+    except Exception as e:
+        log.exception("stripe status check failed")
+        raise HTTPException(502, f"Stripe error: {str(e)[:160]}")
+
+    # Update transaction state
+    await db.payment_transactions.update_one(
+        {"session_id": session_id},
+        {"$set": {"payment_status": status_obj.payment_status, "checkout_status": status_obj.status}},
+    )
+
+    order_id = tx.get("order_id")
+    if status_obj.payment_status == "paid" and not order_id:
+        order_id = await _finalize_paid_session(session_id)
+
+    return PaymentStatusOut(
+        status=status_obj.status,
+        payment_status=status_obj.payment_status,
+        amount_total=(status_obj.amount_total or 0) / 100.0,
+        currency=status_obj.currency or "usd",
+        order_id=order_id,
+    )
+
+
+@api.post("/webhook/stripe")
+async def stripe_webhook(request: Request):
+    raw = await request.body()
+    signature = request.headers.get("Stripe-Signature", "")
+    if not STRIPE_API_KEY:
+        return {"received": False}
+    stripe = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url="")
+    try:
+        evt = await stripe.handle_webhook(raw, signature)
+    except Exception as e:
+        log.warning(f"webhook verify failed: {e}")
+        return {"received": False}
+    # Finalize order if checkout completed
+    if evt.event_type == "checkout.session.completed" and evt.payment_status == "paid":
+        await _finalize_paid_session(evt.session_id)
+    return {"received": True}
+
+
+# =====================================================================
+# Outfit rating game (Tinder-style swipe + trend analytics)
+# =====================================================================
+class OutfitDeckItem(BaseModel):
+    outfit_id: str
+    item_ids: List[str]
+    items: List[Product]
+
+
+class OutfitRateIn(BaseModel):
+    item_ids: List[str]
+    action: str  # "love" | "pass"
+
+
+def _outfit_id(item_ids: List[str]) -> str:
+    return "-".join(sorted(item_ids))[:64]
+
+
+@api.get("/outfits/deck", response_model=List[OutfitDeckItem])
+async def outfit_deck(count: int = 8, user: Dict = Depends(get_current_user)):
+    import random
+    products = await db.products.find({}, {"_id": 0}).to_list(500)
+    tops = [p for p in products if p["category"] in ("Tops", "Knitwear")]
+    bottoms = [p for p in products if p["category"] == "Bottoms"]
+    outerwear = [p for p in products if p["category"] == "Outerwear"]
+    dresses = [p for p in products if p["category"] == "Dresses"]
+
+    deck = []
+    seen = set()
+    attempts = 0
+    while len(deck) < count and attempts < count * 6:
+        attempts += 1
+        roll = random.random()
+        if roll < 0.55 and tops and bottoms:
+            picks = [random.choice(tops), random.choice(bottoms)]
+            if random.random() < 0.35 and outerwear:
+                picks.append(random.choice(outerwear))
+        elif dresses:
+            picks = [random.choice(dresses)]
+            if random.random() < 0.4 and outerwear:
+                picks.append(random.choice(outerwear))
+        elif tops and bottoms:
+            picks = [random.choice(tops), random.choice(bottoms)]
+        else:
+            continue
+        ids = sorted(p["id"] for p in picks)
+        key = "-".join(ids)
+        if key in seen:
+            continue
+        seen.add(key)
+        deck.append(OutfitDeckItem(
+            outfit_id=_outfit_id(ids),
+            item_ids=ids,
+            items=[Product(**p) for p in picks],
+        ))
+    return deck
+
+
+@api.post("/outfits/rate")
+async def outfit_rate(body: OutfitRateIn, user: Dict = Depends(get_current_user)):
+    if body.action not in ("love", "pass"):
+        raise HTTPException(400, "action must be 'love' or 'pass'")
+    rec = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "outfit_id": _outfit_id(body.item_ids),
+        "item_ids": body.item_ids,
+        "action": body.action,
+        "created_at": now_iso(),
+    }
+    await db.outfit_ratings.insert_one(dict(rec))
+    return {"ok": True}
+
+
+@api.get("/admin/trends")
+async def admin_trends(_: Dict = Depends(get_admin_user)):
+    ratings = await db.outfit_ratings.find({}, {"_id": 0}).to_list(5000)
+    from collections import Counter
+    love_tags: Counter = Counter()
+    love_colors: Counter = Counter()
+    love_cats: Counter = Counter()
+    pass_count = 0
+    love_count = 0
+    for r in ratings:
+        if r["action"] == "pass":
+            pass_count += 1
+            continue
+        love_count += 1
+        # hydrate item attributes
+        items = await db.products.find({"id": {"$in": r["item_ids"]}}, {"_id": 0}).to_list(10)
+        for it in items:
+            for t in it["tags"]:
+                love_tags[t] += 1
+            love_colors[it["color"]] += 1
+            love_cats[it["category"]] += 1
+    total = love_count + pass_count
+    return {
+        "totals": {"loves": love_count, "passes": pass_count, "ratings": total},
+        "love_rate": round((love_count / total) * 100, 1) if total else 0,
+        "top_tags": [{"tag": t, "count": c} for t, c in love_tags.most_common(10)],
+        "top_colors": [{"color": c, "count": n} for c, n in love_colors.most_common(8)],
+        "top_categories": [{"category": c, "count": n} for c, n in love_cats.most_common(8)],
+    }
+
+
+# =====================================================================
+# Admin user management
+# =====================================================================
+class UserRoleIn(BaseModel):
+    role: str  # "admin" | "user"
+
+
+@api.patch("/admin/users/{user_id}")
+async def admin_update_user_role(user_id: str, body: UserRoleIn, admin: Dict = Depends(get_admin_user)):
+    if body.role not in ("admin", "user"):
+        raise HTTPException(400, "role must be 'admin' or 'user'")
+    if user_id == admin["id"] and body.role != "admin":
+        raise HTTPException(400, "You cannot remove your own admin role")
+    r = await db.users.update_one({"id": user_id}, {"$set": {"role": body.role}})
+    if r.matched_count == 0:
+        raise HTTPException(404, "User not found")
+    return {"ok": True, "role": body.role}
+
+
+@api.delete("/admin/users/{user_id}")
+async def admin_delete_user(user_id: str, admin: Dict = Depends(get_admin_user)):
+    if user_id == admin["id"]:
+        raise HTTPException(400, "You cannot delete yourself")
+    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "User not found")
+    await db.users.delete_one({"id": user_id})
+    # Cascade clean-up
+    await db.cart.delete_many({"user_id": user_id})
+    await db.wishlist.delete_many({"user_id": user_id})
+    await db.outfit_ratings.delete_many({"user_id": user_id})
+    await db.chat_sessions.delete_many({"user_id": user_id})
+    return {"ok": True}
 
 
 # =====================================================================
