@@ -1,0 +1,138 @@
+{
+  "theme": "light",
+  "archetype": "Archetype 4 & 5 Hybrid (High-Contrast Minimal Luxury)",
+  "colors": {
+    "background": {
+      "primary": "#FFFFFF",
+      "secondary": "#F8F8F7",
+      "tertiary": "#EAEAEA"
+    },
+    "text": {
+      "primary": "#0A0A0A",
+      "secondary": "#555555",
+      "muted": "#888888"
+    },
+    "border": {
+      "default": "#E5E5E5",
+      "hover": "#CCCCCC"
+    },
+    "accent": {
+      "primary": "#0A0A0A",
+      "ai_feature": "#DFD7CE",
+      "hover": "#333333"
+    },
+    "status": {
+      "success": "#2D6A4F",
+      "error": "#D90429",
+      "warning": "#F4A261"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "heading": "'Playfair Display', serif",
+      "body": "'Outfit', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "hierarchy": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-none",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight leading-tight",
+      "h3": "text-xl sm:text-2xl tracking-tight",
+      "h4": "text-lg sm:text-xl",
+      "body_large": "text-lg leading-relaxed",
+      "body": "text-base leading-relaxed",
+      "small": "text-sm uppercase tracking-[0.15em]"
+    }
+  },
+  "spacing_and_layout": {
+    "container": "max-w-7xl mx-auto px-6 md:px-12",
+    "section_gap": "py-24 md:py-32",
+    "grid": {
+      "product_gallery": "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8",
+      "bento_marketing": "grid grid-cols-1 md:grid-cols-12 gap-6",
+      "bento_spans": {
+        "hero": "md:col-span-8 row-span-2",
+        "side": "md:col-span-4 row-span-1"
+      }
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-[#0A0A0A] text-white hover:bg-[#333333] transition-colors rounded-none px-8 py-4 uppercase tracking-widest text-xs font-semibold",
+      "secondary": "bg-transparent text-[#0A0A0A] border border-[#0A0A0A] hover:bg-[#F8F8F7] transition-colors rounded-none px-8 py-4 uppercase tracking-widest text-xs font-semibold",
+      "ai_action": "bg-[#DFD7CE] text-[#0A0A0A] hover:bg-[#D4C9BD] transition-colors rounded-none px-8 py-4 flex items-center gap-2 uppercase tracking-widest text-xs font-semibold"
+    },
+    "cards": {
+      "product": "bg-transparent border-none group cursor-pointer",
+      "dashboard": "bg-white border border-[#E5E5E5] rounded-none p-6 md:p-8 hover:-translate-y-1 transition-transform duration-300 shadow-sm hover:shadow-md"
+    },
+    "surfaces": {
+      "header_sticky": "backdrop-blur-xl bg-white/80 border-b border-black/5 z-50",
+      "ai_panel": "backdrop-blur-2xl bg-[#F8F8F7]/90 border border-[#E5E5E5] shadow-[0_8px_32px_rgba(0,0,0,0.05)]"
+    },
+    "forms": {
+      "input": "border-b border-[#E5E5E5] bg-transparent py-3 focus:outline-none focus:border-[#0A0A0A] transition-colors rounded-none w-full text-base",
+      "label": "text-xs uppercase tracking-widest text-[#555555] mb-2 block"
+    }
+  },
+  "motion": {
+    "hover_product": "transition-all duration-500 ease-out group-hover:scale-105",
+    "fade_in": "animate-in fade-in duration-700",
+    "slide_up": "animate-in slide-in-from-bottom-8 duration-700 ease-out"
+  },
+  "media": {
+    "image_urls": {
+      "hero_main": {
+        "url": "https://static.prod-images.emergentagent.com/jobs/2d0952f9-d3d9-46e2-bbc5-684d8d5ebc31/images/884509a3ed95759179ab19690a5fcde5117c1cd8b2c0a85e1aad06832ba07360.png",
+        "description": "Abstract minimalist 3D flowing fabric simulation for the home page hero section"
+      },
+      "ai_tryon_bg": {
+        "url": "https://static.prod-images.emergentagent.com/jobs/2d0952f9-d3d9-46e2-bbc5-684d8d5ebc31/images/1a89898e7b2ec29ca693cb40f0dfa5e6c3852bf7eb9e66c99faa2453f7e890e3.png",
+        "description": "Futuristic AI virtual try on interface visualization for the Try-On Studio"
+      },
+      "products": [
+        {
+          "url": "https://images.pexels.com/photos/9594144/pexels-photo-9594144.jpeg",
+          "description": "Minimalist beige sweatshirt"
+        },
+        {
+          "url": "https://images.pexels.com/photos/8532611/pexels-photo-8532611.jpeg",
+          "description": "Black t-shirt on hanger"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1769107805412-90d9191d53e9",
+          "description": "Modern boutique interior product"
+        }
+      ],
+      "models": [
+        {
+          "url": "https://images.pexels.com/photos/1066171/pexels-photo-1066171.jpeg",
+          "description": "Artistic portrait of fashionable model in moody studio"
+        },
+        {
+          "url": "https://images.pexels.com/photos/19909750/pexels-photo-19909750.jpeg",
+          "description": "Fashion model in black blouse"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1700150594432-7024e06005c4",
+          "description": "Woman in green sweater"
+        }
+      ],
+      "brand_logo": {
+        "url": "https://images.pexels.com/photos/13869865/pexels-photo-13869865.jpeg",
+        "description": "Minimalist black and white brand logo aesthetic"
+      }
+    }
+  },
+  "instructions_to_main_agent": [
+    "Install and configure 'Playfair Display' (headings) and 'Outfit' (body) fonts.",
+    "Do NOT use card borders for products, let the imagery breathe. Only use cards for dashboard/profile panels.",
+    "Use Phosphor icons (@phosphor-icons/react) with a thin/light weight for a premium look.",
+    "Implement Lenis for smooth scrolling.",
+    "Ensure the header is sticky with a crystal glassmorphism effect (backdrop-blur-xl).",
+    "All buttons must use the brutalist/minimal rounded-none style.",
+    "For the AI Assistant chat UI, use the 'ai_panel' surface style.",
+    "Implement product images with hover zoom effects (group-hover:scale-105).",
+    "Include 'data-testid' on all interactive elements as per accessibility/testing requirements.",
+    "All pages must have responsive padding and follow mobile-first layout rules."
+  ]
+}
