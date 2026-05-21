@@ -13,6 +13,20 @@ Build a complete production-style AI-powered web application called **StyleMate 
 - **Fashion-aware shopper** seeking curated minimalist pieces and wanting to "see it on me" before buying.
 - **Style explorer** who wants outfit advice for occasions, capsule wardrobes, color pairings.
 
+## Implemented in v2 (2026-02 — iteration 2)
+- **Admin dashboard** (`/admin`) — analytics with revenue line chart, status pie, top products bar
+- **Admin product CRUD** (`/admin/products`) — create/edit/delete with cascade cleanup of cart/wishlist/reviews
+- **Admin orders** (`/admin/orders`) — list with user info, status select (confirmed/processing/shipped/delivered/cancelled)
+- **Admin users** (`/admin/users`) — directory view
+- **Reviews & ratings** — 1-5 stars, comments, per-product rating summary, embedded on product detail
+- **Order tracking statuses** — full status lifecycle (validated whitelist, PATCH endpoint)
+- **Dark/light theme toggle** — CSS-variable driven, persists in localStorage, transitions all surfaces
+- **AI image-similarity search** — upload an image on shop page → Gemini Vision returns tags → matched against catalog tags
+- **Voice-enabled assistant** — Web Speech API mic button on /assistant
+- **Seeded admin accounts**: admin@stylemate.io / admin123 and tester@stylemate.io / stylemate123 (also promoted to admin)
+
+Tests: 48/48 backend pass (27 new + 21 regression). Frontend smoke verified.
+
 ## Implemented in v1 (MVP) — 2026-02
 - Auth (register / login / me) with JWT + bcrypt
 - Product catalog (12 seeded pieces) with images, sizes, tags, categories

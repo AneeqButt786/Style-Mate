@@ -844,7 +844,7 @@ async def search_by_image(body: ImageSearchIn, user: Dict = Depends(get_current_
 class AdminProductIn(BaseModel):
     name: str
     description: str
-    price: float
+    price: float = Field(ge=0)
     category: str
     gender: str
     brand: str
@@ -852,7 +852,7 @@ class AdminProductIn(BaseModel):
     sizes: List[str]
     images: List[str]
     tags: List[str]
-    stock: int
+    stock: int = Field(ge=0)
     featured: bool = False
 
 
