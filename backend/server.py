@@ -529,26 +529,16 @@ async def assistant_chat(body: ChatIn, user: Dict = Depends(get_current_user)):
     )
     history: List[Dict[str, str]] = sess["messages"] if sess else []
 
-    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=session_id, system_message=ASSISTANT_SYSTEM)
-    chat.with_model("openai", "gpt-5.2")
-    # Replay history so model has context (LlmChat is stateless across runs)
-    for m in history:
-        if m["role"] == "user":
-            await chat.send_message(UserMessage(text=m["content"]))
-            # NOTE: LlmChat appends model reply too; we don't actually want to re-call API
-            # Instead, just build a single context string approach:
-            break
-
-    # Build context as single prompt:
+    # Build context as single prompt (LlmChat is stateless across calls, so we replay history inline):
     convo_text = ""
     for m in history[-8:]:
         prefix = "Customer" if m["role"] == "user" else "StyleMate"
         convo_text += f"{prefix}: {m['content']}\n"
     convo_text += f"Customer: {body.message}\nStyleMate:"
 
-    fresh = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=session_id, system_message=ASSISTANT_SYSTEM)
-    fresh.with_model("openai", "gpt-5.2")
-    reply = await fresh.send_message(UserMessage(text=convo_text))
+    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=session_id, system_message=ASSISTANT_SYSTEM)
+    chat.with_model("openai", "gpt-5.2")
+    reply = await chat.send_message(UserMessage(text=convo_text))
 
     new_history = history + [
         {"role": "user", "content": body.message, "ts": now_iso()},
