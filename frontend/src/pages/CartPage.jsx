@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCart } from "../context/CartContext";
 import { useAuth } from "../context/AuthContext";
@@ -7,7 +7,7 @@ import { api } from "../lib/api";
 import { toast } from "sonner";
 
 export default function CartPage() {
-    const { cart, removeFromCart } = useCart();
+    const { cart, removeFromCart, refresh } = useCart();
     const { user } = useAuth();
     const navigate = useNavigate();
     const [paying, setPaying] = useState(false);
@@ -16,6 +16,12 @@ export default function CartPage() {
     const [address, setAddress] = useState("");
 
     const subtotal = cart.reduce((a, c) => a + (c.product?.price || 0) * c.qty, 0);
+
+    // On cart mount, release any pending stock reservations from abandoned/cancelled Stripe sessions
+    useEffect(() => {
+        if (!user) return;
+        api.post("/payments/release-pending").catch(() => {});
+    }, [user]);
 
     const startPayment = async () => {
         if (!name || !address) {
