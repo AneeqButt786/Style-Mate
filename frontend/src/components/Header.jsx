@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { ShoppingBag, Heart, User, Menu, X, Search, Sparkles, Wand2 } from "lucide-react";
+import { ShoppingBag, Heart, User, Menu, X, Search, Sparkles, Wand2, Sun, Moon, LayoutDashboard } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useCart } from "../context/CartContext";
+import { useTheme } from "../context/ThemeContext";
 
 const navItems = [
     { to: "/shop", label: "Shop" },
@@ -13,10 +14,12 @@ const navItems = [
 export const Header = () => {
     const { user, logout } = useAuth();
     const { cart, wishlist } = useCart();
+    const { theme, toggle } = useTheme();
     const [open, setOpen] = useState(false);
     const navigate = useNavigate();
 
     const cartCount = cart.reduce((a, c) => a + c.qty, 0);
+    const isAdmin = user?.role === "admin";
 
     return (
         <header className="glass-header sticky top-0 z-50" data-testid="site-header">
@@ -45,9 +48,30 @@ export const Header = () => {
                                 {it.label}
                             </NavLink>
                         ))}
+                        {isAdmin && (
+                            <NavLink
+                                to="/admin"
+                                data-testid="nav-admin"
+                                className={({ isActive }) =>
+                                    `text-[13px] tracking-[0.14em] uppercase font-medium flex items-center gap-1.5 ${
+                                        isActive ? "text-[#0A0A0A]" : "text-[#555555] hover:text-[#0A0A0A]"
+                                    }`
+                                }
+                            >
+                                <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={1.5} /> Admin
+                            </NavLink>
+                        )}
                     </nav>
 
                     <div className="flex items-center gap-4 md:gap-5">
+                        <button
+                            onClick={toggle}
+                            className="text-[#0A0A0A] hover:opacity-70 transition"
+                            data-testid="theme-toggle-btn"
+                            aria-label="Toggle theme"
+                        >
+                            {theme === "dark" ? <Sun className="w-5 h-5" strokeWidth={1.5} /> : <Moon className="w-5 h-5" strokeWidth={1.5} />}
+                        </button>
                         <button
                             onClick={() => navigate("/shop")}
                             className="hidden md:block text-[#0A0A0A] hover:opacity-70 transition"
@@ -109,7 +133,6 @@ export const Header = () => {
                 </div>
             </div>
 
-            {/* Mobile drawer */}
             {open && (
                 <div className="fixed inset-0 z-[60] bg-white md:hidden flex flex-col" data-testid="mobile-drawer">
                     <div className="flex items-center justify-between px-6 h-16 border-b border-[#E5E5E5]">
@@ -130,6 +153,11 @@ export const Header = () => {
                                 {it.label}
                             </Link>
                         ))}
+                        {isAdmin && (
+                            <Link to="/admin" onClick={() => setOpen(false)} className="text-2xl font-display flex items-center gap-2">
+                                <LayoutDashboard className="w-5 h-5" /> Admin
+                            </Link>
+                        )}
                         <div className="hairline my-6" />
                         {user ? (
                             <>

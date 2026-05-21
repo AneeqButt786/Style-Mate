@@ -191,6 +191,12 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
     return user
 
 
+async def get_admin_user(user: Dict = Depends(get_current_user)) -> Dict[str, Any]:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -222,6 +228,23 @@ async def on_startup():
     if count == 0:
         await db.products.insert_many(serialize_products())
         log.info("Seeded products catalog.")
+    # Seed admin user (idempotent)
+    admin_email = "admin@stylemate.io"
+    existing_admin = await db.users.find_one({"email": admin_email})
+    if not existing_admin:
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "email": admin_email,
+            "name": "StyleMate Admin",
+            "password_hash": hash_password("admin123"),
+            "role": "admin",
+            "created_at": now_iso(),
+        })
+        log.info("Seeded admin user.")
+    # Also promote tester account to admin for convenience
+    await db.users.update_one(
+        {"email": "tester@stylemate.io"}, {"$set": {"role": "admin"}}
+    )
 
 
 @app.on_event("shutdown")
@@ -707,6 +730,256 @@ async def for_you(limit: int = 8, user: Dict = Depends(get_current_user)):
         scored.append((inter / denom, it))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [Product(**it) for _, it in scored[:limit]]
+
+
+# =====================================================================
+# Reviews
+# =====================================================================
+class ReviewIn(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = ""
+
+
+class ReviewOut(BaseModel):
+    id: str
+    product_id: str
+    user_id: str
+    user_name: str
+    rating: int
+    comment: str
+    created_at: str
+
+
+@api.get("/products/{product_id}/reviews", response_model=List[ReviewOut])
+async def get_reviews(product_id: str):
+    items = await db.reviews.find({"product_id": product_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return [ReviewOut(**r) for r in items]
+
+
+@api.post("/products/{product_id}/reviews", response_model=ReviewOut)
+async def add_review(product_id: str, body: ReviewIn, user: Dict = Depends(get_current_user)):
+    p = await db.products.find_one({"id": product_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Product not found")
+    review = {
+        "id": str(uuid.uuid4()),
+        "product_id": product_id,
+        "user_id": user["id"],
+        "user_name": user["name"],
+        "rating": body.rating,
+        "comment": body.comment,
+        "created_at": now_iso(),
+    }
+    await db.reviews.insert_one(dict(review))
+    return ReviewOut(**review)
+
+
+@api.get("/products/{product_id}/rating-summary")
+async def rating_summary(product_id: str):
+    reviews = await db.reviews.find({"product_id": product_id}, {"_id": 0, "rating": 1}).to_list(1000)
+    if not reviews:
+        return {"avg_rating": 0, "count": 0}
+    total = sum(r["rating"] for r in reviews)
+    return {"avg_rating": round(total / len(reviews), 2), "count": len(reviews)}
+
+
+# =====================================================================
+# Image-similarity search (Gemini Vision → tags → match products)
+# =====================================================================
+class ImageSearchIn(BaseModel):
+    image_base64: str
+
+
+@api.post("/search/by-image", response_model=List[Product])
+async def search_by_image(body: ImageSearchIn, user: Dict = Depends(get_current_user)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(500, "LLM key not configured")
+    img_b64 = body.image_base64
+    if img_b64.startswith("data:"):
+        img_b64 = img_b64.split(",", 1)[1]
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"img-search-{uuid.uuid4()}",
+        system_message="You are a fashion taxonomy AI. Be concise.",
+    )
+    chat.with_model("gemini", "gemini-2.5-flash")
+    msg = UserMessage(
+        text=(
+            "Look at this garment image and output 8 single-word lowercase descriptors "
+            "(category, color, style, material, mood, gender if obvious). "
+            "Output ONLY a comma-separated list. No prose. Examples: 'jacket, leather, black, biker, edgy, men'."
+        ),
+        file_contents=[ImageContent(img_b64)],
+    )
+    try:
+        reply = await chat.send_message(msg)
+    except Exception as e:
+        log.exception("image search vision failed")
+        raise HTTPException(502, f"Vision failed: {str(e)[:160]}")
+
+    tokens = [t.strip().lower() for t in reply.replace("\n", ",").split(",") if t.strip()]
+    if not tokens:
+        return []
+
+    # Match products by overlap with tags + category + color + gender
+    all_items = await db.products.find({}, {"_id": 0}).to_list(500)
+    scored = []
+    for it in all_items:
+        item_toks = set(t.lower() for t in it["tags"]) | {
+            it["category"].lower(),
+            it["color"].lower(),
+            it["gender"].lower(),
+        }
+        overlap = len(set(tokens) & item_toks)
+        if overlap > 0:
+            scored.append((overlap, it))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [Product(**it) for _, it in scored[:12]]
+
+
+# =====================================================================
+# Admin
+# =====================================================================
+class AdminProductIn(BaseModel):
+    name: str
+    description: str
+    price: float
+    category: str
+    gender: str
+    brand: str
+    color: str
+    sizes: List[str]
+    images: List[str]
+    tags: List[str]
+    stock: int
+    featured: bool = False
+
+
+class OrderStatusIn(BaseModel):
+    status: str
+
+
+VALID_ORDER_STATUSES = {"confirmed", "processing", "shipped", "delivered", "cancelled"}
+
+
+@api.post("/admin/products", response_model=Product)
+async def admin_create_product(body: AdminProductIn, _: Dict = Depends(get_admin_user)):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["created_at"] = now_iso()
+    await db.products.insert_one(dict(doc))
+    return Product(**doc)
+
+
+@api.put("/admin/products/{product_id}", response_model=Product)
+async def admin_update_product(product_id: str, body: AdminProductIn, _: Dict = Depends(get_admin_user)):
+    doc = body.model_dump()
+    r = await db.products.update_one({"id": product_id}, {"$set": doc})
+    if r.matched_count == 0:
+        raise HTTPException(404, "Product not found")
+    updated = await db.products.find_one({"id": product_id}, {"_id": 0})
+    return Product(**updated)
+
+
+@api.delete("/admin/products/{product_id}")
+async def admin_delete_product(product_id: str, _: Dict = Depends(get_admin_user)):
+    r = await db.products.delete_one({"id": product_id})
+    if r.deleted_count == 0:
+        raise HTTPException(404, "Product not found")
+    # Cascade: clean orphan cart/wishlist/reviews
+    await db.cart.delete_many({"product_id": product_id})
+    await db.wishlist.delete_many({"product_id": product_id})
+    await db.reviews.delete_many({"product_id": product_id})
+    return {"ok": True}
+
+
+@api.get("/admin/users")
+async def admin_list_users(_: Dict = Depends(get_admin_user)):
+    items = await db.users.find({}, {"_id": 0, "password_hash": 0}).to_list(500)
+    return items
+
+
+@api.get("/admin/orders")
+async def admin_list_orders(_: Dict = Depends(get_admin_user)):
+    items = await db.orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    # Hydrate user info
+    user_ids = list({i["user_id"] for i in items})
+    users_map = {}
+    if user_ids:
+        users = await db.users.find({"id": {"$in": user_ids}}, {"_id": 0, "id": 1, "name": 1, "email": 1}).to_list(500)
+        users_map = {u["id"]: u for u in users}
+    for i in items:
+        u = users_map.get(i["user_id"])
+        i["user_name"] = u["name"] if u else "—"
+        i["user_email"] = u["email"] if u else "—"
+    return items
+
+
+@api.patch("/admin/orders/{order_id}/status")
+async def admin_update_order_status(order_id: str, body: OrderStatusIn, _: Dict = Depends(get_admin_user)):
+    if body.status not in VALID_ORDER_STATUSES:
+        raise HTTPException(400, f"Invalid status. Must be one of: {sorted(VALID_ORDER_STATUSES)}")
+    r = await db.orders.update_one({"id": order_id}, {"$set": {"status": body.status}})
+    if r.matched_count == 0:
+        raise HTTPException(404, "Order not found")
+    return {"ok": True, "status": body.status}
+
+
+@api.get("/admin/analytics")
+async def admin_analytics(_: Dict = Depends(get_admin_user)):
+    total_users = await db.users.count_documents({})
+    total_products = await db.products.count_documents({})
+    total_orders = await db.orders.count_documents({})
+    orders = await db.orders.find({}, {"_id": 0}).to_list(2000)
+    total_revenue = round(sum(o["total"] for o in orders), 2)
+
+    # Sales by day (last 14 days)
+    from collections import defaultdict
+    by_day = defaultdict(lambda: {"revenue": 0.0, "orders": 0})
+    for o in orders:
+        try:
+            day = o["created_at"][:10]
+        except Exception:
+            continue
+        by_day[day]["revenue"] += o["total"]
+        by_day[day]["orders"] += 1
+    sales_series = [
+        {"date": d, "revenue": round(v["revenue"], 2), "orders": v["orders"]}
+        for d, v in sorted(by_day.items())
+    ][-14:]
+
+    # Top products by quantity sold
+    top = defaultdict(lambda: {"qty": 0, "revenue": 0.0, "name": "", "image": ""})
+    for o in orders:
+        for it in o.get("items", []):
+            k = it["product_id"]
+            top[k]["qty"] += it["qty"]
+            top[k]["revenue"] += it["price"] * it["qty"]
+            top[k]["name"] = it["name"]
+            top[k]["image"] = it.get("image", "")
+    top_products = sorted(
+        [{"product_id": k, **v, "revenue": round(v["revenue"], 2)} for k, v in top.items()],
+        key=lambda x: x["qty"],
+        reverse=True,
+    )[:5]
+
+    # Status distribution
+    status_counts = defaultdict(int)
+    for o in orders:
+        status_counts[o.get("status", "confirmed")] += 1
+
+    return {
+        "totals": {
+            "users": total_users,
+            "products": total_products,
+            "orders": total_orders,
+            "revenue": total_revenue,
+        },
+        "sales_series": sales_series,
+        "top_products": top_products,
+        "status_counts": [{"status": k, "count": v} for k, v in status_counts.items()],
+    }
 
 
 # =====================================================================

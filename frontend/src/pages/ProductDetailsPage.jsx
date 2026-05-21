@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { Heart, Wand2, ArrowUpRight } from "lucide-react";
 import { useCart } from "../context/CartContext";
 import { ProductCard } from "../components/ProductCard";
+import { ProductReviews } from "../components/ProductReviews";
 
 export default function ProductDetailsPage() {
     const { id } = useParams();
@@ -156,6 +157,8 @@ export default function ProductDetailsPage() {
                     </div>
                 </section>
             )}
+
+            <ProductReviews productId={product.id} />
         </div>
     );
 }

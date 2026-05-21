@@ -278,6 +278,116 @@ body {
     border: 1px solid var(--sm-border);
 }
 
+/* ============================================================ */
+/* Dark mode — flips primary tokens + overrides hardcoded grays */
+/* ============================================================ */
+html.dark {
+    --sm-bg: #0a0a0a;
+    --sm-bg-soft: #161616;
+    --sm-bg-tertiary: #222222;
+    --sm-fg: #f5f5f5;
+    --sm-fg-soft: #b8b8b8;
+    --sm-muted: #888888;
+    --sm-border: #2a2a2a;
+    --sm-border-hover: #3a3a3a;
+    --sm-ai: #2a241e;
+    --sm-ai-hover: #38322a;
+}
+html.dark body {
+    background: #0a0a0a;
+    color: #f5f5f5;
+}
+html.dark .glass-header {
+    background: rgba(10, 10, 10, 0.78);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+html.dark .ai-panel {
+    background: rgba(22, 22, 22, 0.92);
+    border-color: #2a2a2a;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+}
+html.dark .skeleton {
+    background: linear-gradient(90deg, #161616 0%, #1f1f1f 50%, #161616 100%);
+    background-size: 200% 100%;
+}
+/* Flip hardcoded color utilities so existing pages adapt */
+html.dark .bg-\[\#F8F8F7\] {
+    background-color: #161616 !important;
+}
+html.dark .bg-\[\#0A0A0A\] {
+    background-color: #f5f5f5 !important;
+    color: #0a0a0a !important;
+}
+html.dark .bg-white {
+    background-color: #0a0a0a !important;
+}
+html.dark .bg-white\/85 {
+    background-color: rgba(10, 10, 10, 0.85) !important;
+}
+html.dark .bg-white\/80 {
+    background-color: rgba(10, 10, 10, 0.8) !important;
+}
+html.dark .bg-white\/60 {
+    background-color: rgba(10, 10, 10, 0.6) !important;
+}
+html.dark .text-\[\#0A0A0A\] {
+    color: #f5f5f5 !important;
+}
+html.dark .text-\[\#555555\],
+html.dark .text-\[\#555\] {
+    color: #b8b8b8 !important;
+}
+html.dark .text-\[\#888\] {
+    color: #999 !important;
+}
+html.dark .border-\[\#E5E5E5\] {
+    border-color: #2a2a2a !important;
+}
+html.dark .border-\[\#CCC\],
+html.dark .border-\[\#CCCCCC\] {
+    border-color: #3a3a3a !important;
+}
+html.dark .divide-\[\#E5E5E5\] > * + * {
+    border-color: #2a2a2a !important;
+}
+html.dark .btn-primary {
+    background: #f5f5f5;
+    color: #0a0a0a;
+}
+html.dark .btn-primary:hover {
+    background: #e0e0e0;
+}
+html.dark .btn-secondary {
+    color: #f5f5f5;
+    border-color: #f5f5f5;
+}
+html.dark .btn-secondary:hover {
+    background: #161616;
+}
+html.dark .btn-ai {
+    background: #38322a;
+    color: #f5f5f5;
+}
+html.dark .btn-ai:hover {
+    background: #463e34;
+}
+html.dark .input-line {
+    color: #f5f5f5;
+    border-bottom-color: #2a2a2a;
+}
+html.dark .input-line:focus {
+    border-bottom-color: #f5f5f5;
+}
+html.dark .bubble-ai {
+    background: #161616;
+    color: #f5f5f5;
+    border-color: #2a2a2a;
+}
+html.dark .bubble-user {
+    background: #f5f5f5;
+    color: #0a0a0a;
+}
+
 @layer base {
     [data-debug-wrapper="true"] {
         display: contents !important;
